@@ -1,5 +1,7 @@
 import logging
+import time
 from azure.core.credentials import AzureKeyCredential
+from azure.core.exceptions import ServiceRequestError
 from azure.search.documents import SearchClient
 from azure.search.documents.indexes import SearchIndexClient
 from azure.search.documents.indexes.models import (
@@ -13,6 +15,39 @@ from azure.search.documents.indexes.models import (
     VectorSearchProfile,
 )
 from backend.config import settings
+
+def _is_retryable_search_error(error: Exception) -> bool:
+    message = str(error).lower()
+    retryable_fragments = (
+        "failed to resolve",
+        "temporary failure in name resolution",
+        "name or service not known",
+        "connection reset",
+        "connection aborted",
+        "timed out",
+        "timeout",
+    )
+    return isinstance(error, ServiceRequestError) or any(fragment in message for fragment in retryable_fragments)
+
+def run_search_operation(name: str, operation, attempts: int = 3):
+    last_error = None
+    for attempt in range(1, attempts + 1):
+        try:
+            return operation()
+        except Exception as e:
+            last_error = e
+            if attempt == attempts or not _is_retryable_search_error(e):
+                break
+            logging.warning(
+                "Azure Search transient failure for %s attempt %s/%s: %s: %s",
+                name,
+                attempt,
+                attempts,
+                type(e).__name__,
+                e,
+            )
+            time.sleep(0.4 * attempt)
+    raise last_error
 
 def get_index_client():
     return SearchIndexClient(
@@ -69,52 +104,60 @@ def create_index_if_not_exists():
 
 def upsert_documents(documents: list[dict]):
     try:
-        client = get_search_client()
-        result = client.upload_documents(documents=documents)
+        result = run_search_operation(
+            "upload_documents",
+            lambda: get_search_client().upload_documents(documents=documents),
+        )
         logging.info(f"Successfully upserted {len(result)} documents.")
     except Exception as e:
         logging.error(f"Error upserting documents: {e}")
         raise
 
 def list_indexed_documents(limit: int = 1000) -> list[dict]:
-    client = get_search_client()
-    results = client.search(
-        search_text="*",
-        select=["source_blob", "document_title", "document_summary"],
-        top=limit,
-    )
+    def operation():
+        client = get_search_client()
+        results = client.search(
+            search_text="*",
+            select=["source_blob", "document_title", "document_summary"],
+            top=limit,
+        )
 
-    documents = {}
-    for result in results:
-        source_blob = result.get("source_blob")
-        if not source_blob or source_blob in documents:
-            continue
-        documents[source_blob] = {
-            "source_blob": source_blob,
-            "document_title": result.get("document_title") or source_blob,
-            "document_summary": result.get("document_summary") or "",
-        }
+        documents = {}
+        for result in results:
+            source_blob = result.get("source_blob")
+            if not source_blob or source_blob in documents:
+                continue
+            documents[source_blob] = {
+                "source_blob": source_blob,
+                "document_title": result.get("document_title") or source_blob,
+                "document_summary": result.get("document_summary") or "",
+            }
 
-    return sorted(documents.values(), key=lambda item: item["source_blob"].lower())
+        return sorted(documents.values(), key=lambda item: item["source_blob"].lower())
+
+    return run_search_operation("list_indexed_documents", operation)
 
 def get_document_chunks(source_blob: str, limit: int = 50) -> list[dict]:
-    client = get_search_client()
-    escaped_source = source_blob.replace("'", "''")
-    results = client.search(
-        search_text="*",
-        filter=f"source_blob eq '{escaped_source}'",
-        select=["id", "content", "source_blob", "page_number", "chunk_index"],
-        top=limit,
-    )
+    def operation():
+        client = get_search_client()
+        escaped_source = source_blob.replace("'", "''")
+        results = client.search(
+            search_text="*",
+            filter=f"source_blob eq '{escaped_source}'",
+            select=["id", "content", "source_blob", "page_number", "chunk_index"],
+            top=limit,
+        )
 
-    chunks = []
-    for result in results:
-        chunks.append({
-            "id": result["id"],
-            "content": result["content"],
-            "source_blob": result["source_blob"],
-            "page_number": result["page_number"],
-            "chunk_index": result["chunk_index"],
-        })
+        chunks = []
+        for result in results:
+            chunks.append({
+                "id": result["id"],
+                "content": result["content"],
+                "source_blob": result["source_blob"],
+                "page_number": result["page_number"],
+                "chunk_index": result["chunk_index"],
+            })
 
-    return sorted(chunks, key=lambda item: (item["page_number"], item["chunk_index"]))
+        return sorted(chunks, key=lambda item: (item["page_number"], item["chunk_index"]))
+
+    return run_search_operation("get_document_chunks", operation)

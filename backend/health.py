@@ -5,6 +5,7 @@ from typing import Callable
 
 from azure.ai.documentintelligence import DocumentIntelligenceAdministrationClient
 from azure.core.credentials import AzureKeyCredential
+from azure.core.exceptions import ServiceRequestError
 from azure.storage.blob import BlobServiceClient
 from azure.storage.queue import QueueClient
 
@@ -24,22 +25,52 @@ def _missing(*values: str) -> bool:
     return any(not value for value in values)
 
 
-def _check_service(name: str, check: Callable[[], str]) -> dict:
+def _is_retryable_health_error(error: Exception) -> bool:
+    message = str(error).lower()
+    retryable_fragments = (
+        "failed to resolve",
+        "temporary failure in name resolution",
+        "name or service not known",
+        "connection reset",
+        "connection aborted",
+        "timed out",
+        "timeout",
+    )
+    return isinstance(error, ServiceRequestError) or any(fragment in message for fragment in retryable_fragments)
+
+
+def _check_service(name: str, check: Callable[[], str], attempts: int = 3) -> dict:
     started = time.perf_counter()
-    try:
-        message = check()
-        return {
-            "status": "ok",
-            "message": message,
-            "latency_ms": round((time.perf_counter() - started) * 1000, 2),
-        }
-    except Exception as e:
-        logging.warning("Health check failed for %s: %s: %s", name, type(e).__name__, e)
-        return {
-            "status": "error",
-            "message": f"{type(e).__name__}: {e}",
-            "latency_ms": round((time.perf_counter() - started) * 1000, 2),
-        }
+    last_error = None
+    for attempt in range(1, attempts + 1):
+        try:
+            message = check()
+            suffix = f"; recovered_after_attempt={attempt}" if attempt > 1 else ""
+            return {
+                "status": "ok",
+                "message": f"{message}{suffix}",
+                "latency_ms": round((time.perf_counter() - started) * 1000, 2),
+            }
+        except Exception as e:
+            last_error = e
+            if attempt == attempts or not _is_retryable_health_error(e):
+                break
+            logging.warning(
+                "Health check transient failure for %s attempt %s/%s: %s: %s",
+                name,
+                attempt,
+                attempts,
+                type(e).__name__,
+                e,
+            )
+            time.sleep(0.4 * attempt)
+
+    logging.warning("Health check failed for %s: %s: %s", name, type(last_error).__name__, last_error)
+    return {
+        "status": "error",
+        "message": f"{type(last_error).__name__}: {last_error}",
+        "latency_ms": round((time.perf_counter() - started) * 1000, 2),
+    }
 
 
 def _check_storage() -> str:

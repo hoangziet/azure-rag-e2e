@@ -1,25 +1,25 @@
 # Azure RAG Agent
 
-Azure RAG Agent is a document question-answering application built on Azure AI services. It provides a Streamlit chat UI, a FastAPI backend, an asynchronous ingestion worker, Azure AI Search retrieval, Azure OpenAI answer generation, and source citations with hover previews in the UI.
+Azure RAG Agent is a document question-answering application built on Azure AI services. It provides a React chat UI, a FastAPI backend, an asynchronous ingestion worker, Azure AI Search retrieval, Azure OpenAI answer generation, and source citations with hover previews in the UI.
 
 The project is designed to run against real Azure services. There is no mock mode.
 
 ## Features
 
-- Upload PDF, TXT, and DOCX files from the UI.
+- Upload PDF, TXT, and DOCX files from the React UI.
 - Store raw files in Azure Blob Storage.
 - Queue ingestion jobs with Azure Queue Storage.
 - Extract document content with Azure Document Intelligence where applicable.
 - Chunk documents, generate embeddings with Azure OpenAI, and index into Azure AI Search.
 - Answer questions with a dynamic RAG planner instead of hardcoded intent rules.
 - Return citations only when the answer uses retrieved evidence.
-- Show citation content previews when hovering over inline citations in Streamlit.
+- Show citation content previews when hovering over inline citations.
 - Validate Azure dependencies through a startup and runtime health check.
 
 ## Architecture
 
 ```text
-Streamlit UI
+React UI
   -> FastAPI backend
       -> Azure Blob Storage
       -> Azure Queue Storage
@@ -41,7 +41,7 @@ Question
 
 ```mermaid
 flowchart TD
-    U[User] --> UI[Streamlit UI]
+    U[User] --> UI[React UI]
 
     UI -->|Upload file| API[FastAPI Backend]
     API -->|Save raw file| BLOB[Azure Blob Storage: raw]
@@ -71,7 +71,7 @@ flowchart TD
 ```mermaid
 sequenceDiagram
     participant User
-    participant UI as Streamlit UI
+    participant UI as React UI
     participant API as FastAPI
     participant Blob as Azure Blob Storage
     participant Queue as Azure Queue
@@ -100,7 +100,7 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     participant User
-    participant UI as Streamlit UI
+    participant UI as React UI
     participant API as FastAPI
     participant Agent as RAG Agent
     participant Planner as Azure OpenAI Planner
@@ -143,7 +143,9 @@ backend/
   workers/ingest_worker.py Queue consumer for document ingestion
 
 frontend/
-  streamlit_app.py        Upload and chat UI
+  src/                    React upload and chat UI
+  nginx.conf              Nginx static server and API proxy
+  package.json            Frontend build dependencies
 
 functions/blob_trigger/   Optional Azure Function for blob-triggered ingestion
 infra/                    Terraform infrastructure
@@ -154,6 +156,7 @@ docker-compose.yml        Local multi-service runtime
 ## Prerequisites
 
 - Python 3.11
+- Node.js 22, for local frontend development without Docker
 - Docker and Docker Compose
 - Azure CLI
 - Terraform CLI
@@ -237,7 +240,7 @@ Use `PYTHONNOUSERSITE=1` when running Docker Compose v1 on systems where user-in
 Open the UI:
 
 ```text
-http://localhost:8501
+http://localhost:9501
 ```
 
 Backend API:
@@ -256,10 +259,18 @@ PYTHONNOUSERSITE=1 docker-compose up --build worker
 
 ## Run Locally Without Docker
 
-Install dependencies:
+Install backend dependencies:
 
 ```bash
 python3 -m pip install -r requirements.txt
+```
+
+Install frontend dependencies with Node.js 22:
+
+```bash
+cd frontend
+npm install
+cd ..
 ```
 
 Use three terminals from the repository root.
@@ -279,7 +290,8 @@ python3 -m backend.workers.ingest_worker
 Terminal 3, UI:
 
 ```bash
-BACKEND_URL=http://localhost:8000 streamlit run frontend/streamlit_app.py
+cd frontend
+npm run dev
 ```
 
 ## Health Check
@@ -317,7 +329,7 @@ If any dependency fails, `/health` returns HTTP `503` and reports the failing se
 
 ## Basic Usage
 
-1. Open `http://localhost:8501`.
+1. Open `http://localhost:9501`.
 2. Upload a PDF, TXT, or DOCX file from the sidebar.
 3. Keep the worker running until ingestion finishes.
 4. Ask questions in the chat.
@@ -431,10 +443,14 @@ Useful checks:
 ```bash
 python3 - <<'PY'
 from pathlib import Path
-for file in ["backend/app.py", "backend/rag/agent.py", "frontend/streamlit_app.py"]:
+for file in ["backend/app.py", "backend/rag/agent.py"]:
     compile(Path(file).read_text(), file, "exec")
     print(file, "ok")
 PY
+
+cd frontend
+npm run build
+cd ..
 
 curl "http://localhost:8000/health?refresh=true"
 ```

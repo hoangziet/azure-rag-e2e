@@ -20,8 +20,7 @@ __pycache__/
 venv/
 env/
 
-# Streamlit / local app state
-.streamlit/secrets.toml
+# Local app state
 local_storage/
 
 # Build and deployment artifacts
@@ -29,6 +28,8 @@ dist/
 build/
 *.egg-info/
 *.zip
+node_modules/
+frontend/dist/
 
 # Terraform
 **/.terraform/
