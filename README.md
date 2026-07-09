@@ -37,6 +37,101 @@ Question
       -> citation filtering and citation previews
 ```
 
+### End-To-End Flow
+
+```mermaid
+flowchart TD
+    U[User] --> UI[Streamlit UI]
+
+    UI -->|Upload file| API[FastAPI Backend]
+    API -->|Save raw file| BLOB[Azure Blob Storage: raw]
+    API -->|Enqueue job| QUEUE[Azure Queue Storage]
+
+    WORKER[Ingestion Worker] -->|Poll message| QUEUE
+    WORKER -->|Download file| BLOB
+    WORKER -->|Extract content| DOCINTEL[Azure Document Intelligence]
+    WORKER -->|Chunk text| CHUNK[Chunking]
+    WORKER -->|Create embeddings| EMB[Azure OpenAI Embeddings]
+    WORKER -->|Upsert chunks| SEARCH[Azure AI Search Index]
+    WORKER -->|Save processed metadata| PROCESSED[Azure Blob Storage: processed]
+
+    UI -->|Ask question| API
+    API --> AGENT[RAG Agent]
+    AGENT -->|Plan query| CHATPLAN[Azure OpenAI Chat]
+    AGENT -->|Retrieve chunks| SEARCH
+    AGENT -->|Generate grounded answer| CHAT[Azure OpenAI Chat]
+    CHAT --> AGENT
+    AGENT -->|Answer + citations + citation_details| API
+    API --> UI
+    UI -->|Hover citation| PREVIEW[Show chunk preview]
+```
+
+### Upload And Ingestion Flow
+
+```mermaid
+sequenceDiagram
+    participant User
+    participant UI as Streamlit UI
+    participant API as FastAPI
+    participant Blob as Azure Blob Storage
+    participant Queue as Azure Queue
+    participant Worker as Ingest Worker
+    participant DI as Document Intelligence
+    participant OpenAI as Azure OpenAI Embeddings
+    participant Search as Azure AI Search
+
+    User->>UI: Upload document
+    UI->>API: POST /upload
+    API->>Blob: Upload raw file
+    API->>Queue: Enqueue blob_name
+    API-->>UI: Uploaded
+
+    Worker->>Queue: Poll message
+    Worker->>Blob: Download raw file
+    Worker->>DI: Extract text
+    Worker->>Worker: Chunk document
+    Worker->>OpenAI: Generate embeddings
+    Worker->>Search: Upsert chunks
+    Worker->>Queue: Delete message after success
+```
+
+### Chat And Citation Flow
+
+```mermaid
+sequenceDiagram
+    participant User
+    participant UI as Streamlit UI
+    participant API as FastAPI
+    participant Agent as RAG Agent
+    participant Planner as Azure OpenAI Planner
+    participant Search as Azure AI Search
+    participant Chat as Azure OpenAI Chat
+
+    User->>UI: Ask question
+    UI->>API: POST /strategy with query and history
+    API->>Agent: run_agent(query, history)
+
+    Agent->>Planner: Classify intent, response language, and source documents
+    Planner-->>Agent: QueryPlan
+
+    alt Greeting, document list, or no evidence
+        Agent->>Chat: Generate direct answer
+        Chat-->>Agent: Answer without citations
+    else Needs document evidence
+        Agent->>Search: Retrieve relevant chunks
+        Search-->>Agent: Evidence chunks
+        Agent->>Chat: Generate answer using only evidence
+        Chat-->>Agent: Answer with inline citations
+        Agent->>Search: Fetch citation chunk details
+    end
+
+    Agent-->>API: answer, citations, citation_details
+    API-->>UI: JSON response
+    UI-->>User: Render answer
+    User->>UI: Hover citation
+    UI-->>User: Show chunk preview tooltip
+```
+
 ## Repository Layout
 
 ```text
