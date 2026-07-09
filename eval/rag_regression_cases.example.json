@@ -1,0 +1,19 @@
+[
+  {
+    "name": "greeting_has_no_citations",
+    "query": "Xin chào",
+    "expect_no_citations": true,
+    "required_keywords": ["tài liệu"]
+  },
+  {
+    "name": "document_list_has_no_citations",
+    "query": "Bạn có những file nào",
+    "expect_no_citations": true
+  },
+  {
+    "name": "example_grounded_answer",
+    "query": "Replace this with a question your indexed corpus can answer",
+    "expected_source": "replace-with-source-file.pdf",
+    "required_keywords": ["replace-with-expected-keyword"]
+  }
+]

@@ -1,0 +1,7 @@
+project_name = "myrag"
+environment  = "dev"
+location     = "Southeast Asia"
+tags = {
+  Project     = "Azure RAG Agent"
+  Environment = "Development"
+}
